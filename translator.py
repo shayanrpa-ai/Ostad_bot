@@ -295,9 +295,7 @@ class GeminiTranslator:
         if persian:
             mode = "persian_rewrite"
             prompt = (
-                "تو ادمین یک کانال فارسی هستی. متن فارسی زیر را ارزیابی کن. "
-                "مهم: متن را بازنویسی نکن و لحن، طنز، شوخی، انرژی، خودمونی بودن و ایموجی‌های اصلی پست را دقیقاً حفظ کن! "
-                "فقط آیدی کانال، لینک، هشتگ، پرچم کشور، تبلیغات/رفرال و فحش/شعار جناحی را پاک کن و برچسب‌هایی مثل «رژیم صهیونیستی» را به «اسرائیل» تبدیل کن.\n\n"
+                "تو ادمین یک کانال فارسی هستی. متن فارسی زیر را ارزیابی کن. قانون سخت و قطعی: متن را بازنویسی نکن و هیچ واقعیت، زمینه، علت، تحلیل اقتصادی/اجتماعی یا جمله پرکننده‌ای که در متن اصلی نیست اضافه نکن! دقیقاً همان طول، لحن، طنز، شوخی، انرژی، خودمونی بودن و ایموجی‌های اصلی پست را حفظ کن. فقط آیدی کانال، لینک، هشتگ، پرچم کشور، تبلیغات/رفرال و فحش/شعار جناحی را پاک کن و برچسب‌هایی مثل «رژیم صهیونیستی» را به «اسرائیل» تبدیل کن.\n\n"
                 + gatekeeper_and_format
                 + f"منبع: {source_name}\n"
                 + f"تیتر اولیه: {title}\n"
@@ -307,8 +305,7 @@ class GeminiTranslator:
 
         mode = "translate"
         prompt = (
-            "تو ادمین یک کانال فارسی هستی. متن زیر را ارزیابی کن "
-            "و فقط در صورت واقعی یا جذاب بودن، آن را با فارسی طبیعی، روان و متناسب با لحن اصلی (اگه طنز یا هیجانی هست همون انرژی را حفظ کن) ترجمه کن.\n\n"
+            "تو ادمین یک کانال فارسی هستی. متن زیر را ارزیابی کن و فقط در صورت واقعی یا جذاب بودن، آن را با فارسی طبیعی، روان و متناسب با لحن اصلی (اگه طنز یا هیجانی هست همون انرژی را حفظ کن) ترجمه کن.\n\n"
             + gatekeeper_and_format
             + f"منبع: {source_name}\n"
             + f"تیتر اصلی: {title}\n"
@@ -479,7 +476,7 @@ class GeminiTranslator:
                     if parsed is not None:
                         if model_name != self.model:
                             logger.info("Gemini fallback succeeded using model '%s'.", model_name)
-                        return self._build_result(
+                        res = self._build_result(
                             parsed=parsed,
                             model_used=model_name,
                             mode=mode,
@@ -490,6 +487,9 @@ class GeminiTranslator:
                             title=title,
                             video_url=video_url,
                         )
+                        if isinstance(res, TranslatedNews):
+                            res = apply_persian_hallucination_guard(res, summary, title)
+                        return res
                     if status == 404:
                         logger.warning(
                             "Gemini model '%s' returned 404; switching to next fallback model.",
@@ -520,7 +520,7 @@ class GeminiTranslator:
                 parsed, status, err = self._call_groq_model(g_model, prompt)
                 if parsed is not None:
                     logger.info("Stage-2 failover to Groq succeeded (model=%s).", g_model)
-                    return self._build_result(
+                    res = self._build_result(
                         parsed=parsed,
                         model_used=f"groq:{g_model}",
                         mode=mode,
@@ -531,6 +531,9 @@ class GeminiTranslator:
                         title=title,
                         video_url=video_url,
                     )
+                    if isinstance(res, TranslatedNews):
+                        res = apply_persian_hallucination_guard(res, summary, title)
+                    return res
                 logger.warning("Groq Stage-2 model '%s' failed (%s); trying next.", g_model, err)
 
         logger.error(
@@ -538,3 +541,42 @@ class GeminiTranslator:
             title[:80],
         )
         return None
+
+def apply_persian_hallucination_guard(
+    result: TranslatedNews,
+    source_summary: str,
+    source_title: str = "",
+) -> TranslatedNews:
+    """If Gemini over-expands a short Persian post/meme, fall back to cleaned original text."""
+    if result.mode != "persian_rewrite":
+        return result
+    raw_orig = strip_html(source_summary or source_title or "")
+    cleaned_orig = strip_flags_and_emojis(raw_orig)
+    if len(cleaned_orig) < 10:
+        return result
+
+    ai_body = (result.body or "").strip()
+    orig_len = len(cleaned_orig)
+    ai_len = len(ai_body)
+    orig_sents = len([s for s in re.split(r"[.!؟!?\n]+", cleaned_orig) if len(s.strip()) > 3])
+    ai_sents = len([s for s in re.split(r"[.!؟!?\n]+", ai_body) if len(s.strip()) > 3])
+
+    too_long_short = orig_len < 150 and ai_len > max(int(orig_len * 1.6), orig_len + 45)
+    too_long_general = ai_len > int(orig_len * 1.8) + 60
+    added_multi_sent = orig_len < 150 and orig_sents <= 2 and ai_sents >= 3 and ai_len > int(orig_len * 1.35)
+
+    if too_long_short or too_long_general or added_multi_sent:
+        logger.warning(
+            "Persian hallucination guard triggered (orig=%d chars/%d sents -> ai=%d chars/%d sents); keeping cleaned original.",
+            orig_len,
+            orig_sents,
+            ai_len,
+            ai_sents,
+        )
+        result.lead = cleaned_orig
+        result.highlight = ""
+        result.sections = []
+        result.body = cleaned_orig
+        result.summary_sentences = [cleaned_orig]
+        result.model_used = f"{result.model_used}:guard_orig"
+    return result
