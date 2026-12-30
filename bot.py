@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Main entrypoint for Unfold News Public v7 (2-Agent Free AI: Groq + Gemini)."""
+"""Main entrypoint for Unfold News Public v9 (2-Agent Free AI: Groq + Gemini)."""
 
 from __future__ import annotations
 
@@ -272,17 +272,22 @@ def _extract_ranker_json(raw_text: str) -> dict[str, Any] | None:
             return None
 
 
-def _build_editorial_ranker_prompt(pool: list[dict[str, Any]], top_k: int) -> str:
+def _build_editorial_ranker_prompt(
+    pool: list[dict[str, Any]],
+    top_k: int,
+    recent_published: list[str] | None = None,
+) -> str:
     lines: list[str] = []
     for idx, item in enumerate(pool, start=1):
         title = strip_html(str(item.get("title") or ""))[:160]
         src = strip_html(str(item.get("source_name") or "Unknown"))[:50]
         cat = str(item.get("resolved_category") or item.get("category") or "iran").strip()
+        media_tag = "VIDEO" if item.get("video_url") else ("PHOTO" if item.get("image_url") else "TEXT")
         snippet = strip_html(str(item.get("summary") or ""))[:RANKER_SNIPPET_LEN]
         if snippet and snippet.lower() != title.lower():
-            lines.append(f"{idx}. [{src} | {cat}] {title} — {snippet}")
+            lines.append(f"{idx}. [{media_tag}] [{src} | {cat}] {title} — {snippet}")
         else:
-            lines.append(f"{idx}. [{src} | {cat}] {title}")
+            lines.append(f"{idx}. [{media_tag}] [{src} | {cat}] {title}")
 
     items_block = "\n".join(lines)
     return (
@@ -290,23 +295,28 @@ def _build_editorial_ranker_prompt(pool: list[dict[str, Any]], top_k: int) -> st
         "serving Iranian readers.\n"
         f"From the numbered fresh, newly arrived candidate stories below, select and rank the TOP {top_k} "
         "most important, newsworthy, distinct stories specifically for an Iranian audience.\n\n"
-        "STRICT PRIORITY ORDER:\n"
-        "1. Direct Iran breaking news: diplomacy/nuclear/negotiations/sanctions, military/security developments, "
-        "oil/tankers/exports, domestic economy/FX/inflation/major incidents, internet/access disruptions, "
-        "and official US/Israel/EU/regional statements directly about Iran.\n"
-        "2. Hot global & regional breaking events with major impact or spillover to Iran/Middle East "
-        "(wars, oil prices, Strait of Hormuz, US/Russia/China/Cuba crises, major central bank shocks).\n"
-        "3. High-impact global tech/AI/science launches or platform changes relevant to Iranian users "
-        "(OpenAI, Google, Anthropic, Apple, Telegram, major bans/outages).\n"
-        "4. Skip fluff: startup listicles, '5 lessons', how-to advice, podcasts, interviews, op-eds, "
-        "celebrity/sports, memes, clickbait, or unverified rumors.\n\n"
-        "STORY-LEVEL DEDUPLICATION:\n"
-        "- If 2+ candidates cover the exact same event, select ONLY the single best, most authoritative source.\n"
+        "CONTENT VARIETY, MEDIA PRIORITY & ANTI-MONOTONY (CRITICAL):\n"
+        "1. Do NOT pick only hard military/political/Iran-Israel news back to back! Balance the channel feed.\n"
+        "2. Actively PRIORITIZE daily drama (حواشی روز), fun/viral/humorous posts (پست‌های فان/طنز), "
+        "and candidates tagged [PHOTO] or [VIDEO] — ESPECIALLY whenever the most recently published post(s) "
+        "below were [TEXT]-only hard politics or military news.\n"
+        "3. Also include genuinely important Iran/world breaking news, economy/FX, tech/AI/science, and OSINT updates.\n"
+        "4. Skip ONLY spam, ads, giveaways, referral links, cross-promo, or meaningless 1-word posts.\n\n"
+        "STRICT STORY-LEVEL & 12-HOUR DEDUPLICATION:\n"
+        "- NEVER repeat ANY story already published in the last 12 hours (even with minor extra details like "
+        "'driver fled' after the same bus strike 15 min ago — treat it as the SAME ongoing story and SKIP it!).\n"
+        "- If 2+ candidates cover the exact same event/speech/quote, select ONLY the single best item.\n"
         "- Be strictly neutral and factual with zero ideological bias.\n\n"
         "Return ONLY valid JSON in this exact format:\n"
         '{"selected": [3, 12, 1], "reasons": {"3": "short reason"}}\n'
         f'- "selected" must contain {top_k} ordered 1-based integers (or as many distinct real news items as exist), no duplicates.\n\n'
-        f"CANDIDATES:\n{items_block}\n"
+        + (
+            "ALREADY PUBLISHED IN LAST 12 HOURS (SKIP any candidate covering the SAME event, speech, quote, statement, or news story even in a different language or wording!):\n"
+            + "\n".join(f"- {t}" for t in recent_published[:20])
+            + "\n\n"
+            if recent_published else ""
+        )
+        + f"CANDIDATES:\n{items_block}\n"
     )
 
 
@@ -354,6 +364,7 @@ def ai_rank_candidates(
     pool: list[dict[str, Any]],
     top_k: int,
     config: Config,
+    recent_published: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Agent 1 (Groq primary -> Gemini failover -> recency fallback) for Stage-1 ranking."""
     if top_k <= 0 or not pool:
@@ -361,7 +372,7 @@ def ai_rank_candidates(
     if len(pool) <= 1:
         return pool[:top_k]
 
-    prompt = _build_editorial_ranker_prompt(pool, top_k)
+    prompt = _build_editorial_ranker_prompt(pool, top_k, recent_published=recent_published)
 
     # Primary: Groq OpenAI-compatible API
     if config.groq_api_key:
@@ -476,6 +487,128 @@ def ai_rank_candidates(
     logger.warning("All Stage-1 AI rankers unavailable; falling back to recency order.")
     return pool[:top_k]
 
+
+_FA_STOPWORDS = {
+    "از", "در", "به", "که", "را", "این", "آن", "و", "یا", "با", "برای", "بر", "تا",
+    "است", "شد", "شده", "بود", "بوده", "خواهد", "می", "کرد", "کرده", "گفت", "داد",
+    "یک", "هم", "اما", "نیز", "پس", "روی", "زیر", "درباره", "پیش", "اکنون", "دارد",
+}
+
+
+def _persian_content_tokens(text: str) -> list[str]:
+    norm = re.sub(r"<[^>]+>", " ", str(text or "")).lower()
+    norm = norm.replace("\u064a", "\u06cc").replace("\u0643", "\u06a9").replace("\u200c", " ")
+    norm = re.sub(r"[^\w\s\u0600-\u06ff]", " ", norm)
+    return [t for t in norm.split() if len(t) > 2 and t not in _FA_STOPWORDS]
+
+
+def is_semantic_duplicate_persian(
+    candidate_text: str,
+    recent_texts: list[str],
+    token_overlap_threshold: float = 0.42,
+    bigram_overlap_threshold: float = 0.25,
+) -> bool:
+    """Heuristic Persian token/bigram overlap fallback for cross-channel reworded duplicates."""
+    if not candidate_text or not recent_texts:
+        return False
+    cand_toks = _persian_content_tokens(candidate_text)
+    if len(cand_toks) < 5:
+        return False
+    cand_set = set(cand_toks)
+    cand_bigrams = {f"{cand_toks[i]} {cand_toks[i+1]}" for i in range(len(cand_toks) - 1)}
+
+    for prev in recent_texts:
+        prev_toks = _persian_content_tokens(prev)
+        if len(prev_toks) < 5:
+            continue
+        prev_set = set(prev_toks)
+        shared_toks = len(cand_set & prev_set)
+        min_len = min(len(cand_set), len(prev_set))
+        tok_overlap = shared_toks / max(1, min_len)
+
+        prev_bigrams = {f"{prev_toks[i]} {prev_toks[i+1]}" for i in range(len(prev_toks) - 1)}
+        bg_overlap = (
+            len(cand_bigrams & prev_bigrams) / max(1, min(len(cand_bigrams), len(prev_bigrams)))
+            if cand_bigrams and prev_bigrams
+            else 0.0
+        )
+        if tok_overlap >= token_overlap_threshold or bg_overlap >= bigram_overlap_threshold:
+            return True
+    return False
+
+
+def is_ai_semantic_duplicate(
+    candidate_text: str,
+    recent_texts: list[str],
+    config: Config,
+) -> bool:
+    """Fast Stage-2 AI semantic duplicate check (Groq primary -> Gemini fallback -> False)."""
+    if not candidate_text or not recent_texts:
+        return False
+    recent_block = "\n".join(f"- {t[:250]}" for t in recent_texts[:20])
+    prompt = (
+        "Compare the CANDIDATE post against the ALREADY PUBLISHED posts from the last 12 hours.\n"
+        "Does the CANDIDATE cover the SAME underlying event, speech, quote, statement, or news story "
+        "as ANY already published post (even with completely different wording or language)?\n"
+        'Respond ONLY with valid JSON: {"is_duplicate": true} or {"is_duplicate": false}\n\n'
+        f"ALREADY PUBLISHED:\n{recent_block}\n\n"
+        f"CANDIDATE:\n{candidate_text[:600]}\n"
+    )
+
+    if config.groq_api_key:
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {config.groq_api_key.strip()}",
+        }
+        for model_name in _dedupe_models(config.groq_model, config.groq_fallback_models):
+            payload = {
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": "Return only a single JSON object."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.0,
+                "response_format": {"type": "json_object"},
+            }
+            try:
+                resp = requests.post(GROQ_API_URL, headers=headers, json=payload, timeout=config.groq_timeout_sec)
+                if resp.status_code in {404, 429, 500, 502, 503, 504}:
+                    continue
+                resp.raise_for_status()
+                raw = str((resp.json().get("choices") or [{}])[0].get("message", {}).get("content") or "")
+                parsed = _extract_ranker_json(raw)
+                if parsed is not None and "is_duplicate" in parsed:
+                    return bool(parsed["is_duplicate"])
+            except Exception:  # noqa: BLE001
+                continue
+
+    if config.gemini_api_key:
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": config.gemini_api_key.strip(),
+        }
+        for model_name in _dedupe_models(config.gemini_model, config.gemini_fallback_models):
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+            }
+            try:
+                resp = requests.post(endpoint, headers=headers, json=payload, timeout=config.gemini_timeout_sec)
+                if resp.status_code in {404, 429, 500, 502, 503, 504}:
+                    continue
+                resp.raise_for_status()
+                cands = resp.json().get("candidates") or []
+                if not cands:
+                    continue
+                raw = "".join(str(p.get("text", "")) for p in (cands[0].get("content", {}).get("parts") or []))
+                parsed = _extract_ranker_json(raw)
+                if parsed is not None and "is_duplicate" in parsed:
+                    return bool(parsed["is_duplicate"])
+            except Exception:  # noqa: BLE001
+                continue
+
+    return False
 
 def run_cycle(
     config: Config,
@@ -599,7 +732,13 @@ def run_cycle(
         )
     pool = fresh_candidates[:RANKER_POOL_SIZE]
     rank_target = min(config.max_posts_per_run * 2, len(pool))
-    ranked_queue = ai_rank_candidates(pool=pool, top_k=rank_target, config=config)
+    recent_published = storage.get_recent_published_texts(hours=12, limit=20)
+    ranked_queue = ai_rank_candidates(
+        pool=pool,
+        top_k=rank_target,
+        config=config,
+        recent_published=recent_published,
+    )
     stats["selected"] = len(ranked_queue)
     stats["capped"] = max(0, len(candidates) - len(ranked_queue))
 
@@ -672,8 +811,33 @@ def run_cycle(
         translated.source_name = ""
         translated.source_url = ""
 
+        # v9: Cross-channel semantic duplicate check (heuristic bigram/token + fast AI check)
+        candidate_text_fa = (translated.body or f"{translated.lead} {translated.highlight}").strip()
+        is_sem_dup = False
+        if recent_published:
+            if is_semantic_duplicate_persian(candidate_text_fa, recent_published):
+                logger.info("Semantic duplicate skipped (Persian overlap): %s", title[:60])
+                is_sem_dup = True
+            elif is_ai_semantic_duplicate(candidate_text_fa, recent_published, config):
+                logger.info("Semantic duplicate skipped (AI check): %s", title[:60])
+                is_sem_dup = True
+        if is_sem_dup:
+            storage.mark_seen(
+                url=url,
+                guid=guid,
+                title=title,
+                source_name=source_name,
+                category=resolved_cat,
+                status="semantic_duplicate",
+            )
+            stats["duplicates"] += 1
+            continue
+
         sent = telegram.send_news(translated)
         if sent:
+            pub_media_tag = "VIDEO" if video_url else ("PHOTO" if image_url else "TEXT")
+            storage.record_published_text(candidate_text_fa, media_tag=pub_media_tag)
+            recent_published.insert(0, f"[{pub_media_tag}] {candidate_text_fa[:235]}")
             storage.mark_seen(
                 url=url,
                 guid=guid,
@@ -742,7 +906,7 @@ def build_pipeline(config: Config) -> tuple[MultiCategoryFilter, GeminiTranslato
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Unfold News Public v7 — 2-Agent (Groq + Gemini) Persian Telegram News Bot"
+        description="Unfold News Public v9 — 2-Agent (Groq + Gemini) Persian Telegram News Bot"
     )
     parser.add_argument(
         "--once",
@@ -760,7 +924,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(config.log_level)
 
     logger.info(
-        "Starting Unfold News v7 | groq=%s (set=%s) | gemini=%s (set=%s) | sig=%s | dry_run=%s | max_posts=%d (per_source=%d)",
+        "Starting Unfold News v9 | groq=%s (set=%s) | gemini=%s (set=%s) | sig=%s | dry_run=%s | max_posts=%d (per_source=%d)",
         config.groq_model,
         bool(config.groq_api_key),
         config.gemini_model,
