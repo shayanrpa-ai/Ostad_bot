@@ -98,16 +98,12 @@ def _fit_escaped(raw_text: str, max_escaped_len: int) -> str:
 
 
 def _build_footer(source_name: str, channel_signature: str) -> str:
-    cleaned_source = clean_source_name(source_name)
+    """v6: Never render any source name under posts; show only left-aligned @Unfold_News."""
+    del source_name
     sig_clean = (channel_signature or "").strip()
-
-    lines: list[str] = []
-    if cleaned_source:
-        lines.append(f"{RLM}<b>{safe_escape(cleaned_source)}</b>")
-    if sig_clean:
-        lines.append(f"{LRM}{safe_escape(sig_clean)}")
-
-    return ("\n\n" + "\n".join(lines)) if lines else ""
+    if not sig_clean:
+        return ""
+    return f"\n\n{LRM}{safe_escape(sig_clean)}"
 
 
 def _collect_parts(item: TranslatedNews) -> tuple[str, list[str]]:
