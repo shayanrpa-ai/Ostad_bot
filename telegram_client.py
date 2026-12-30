@@ -163,7 +163,7 @@ def _render_body_html(
         avail = max(10, max_body_len - len(preview_prefix))
         return f"{preview_prefix}{_fit_escaped(raw_plain, avail)}"
 
-    # Long / multi-part post: bold lead + stacked <blockquote> per section
+    # Long / multi-part post: bold lead + tightly stacked <blockquote> per section
     lead_esc = safe_escape(lead_raw)
     lead_block = f"{preview_prefix}<b>{lead_esc}</b>" if lead_esc else preview_prefix.rstrip("\n")
     if len(lead_block) > max_body_len:
@@ -171,21 +171,26 @@ def _render_body_html(
         return f"{preview_prefix}<b>{_fit_escaped(lead_raw, avail_lead)}</b>"
 
     rendered_blocks = [lead_block] if lead_block else []
+    quote_blocks: list[str] = []
     used_len = len(lead_block)
     for part in extra_parts:
-        sep = "\n\n" if rendered_blocks else ""
+        sep = "\n\n" if (rendered_blocks and not quote_blocks) else ("\n" if quote_blocks else "")
         part_esc = safe_escape(part)
         block = f"<blockquote>{part_esc}</blockquote>"
         if used_len + len(sep) + len(block) <= max_body_len:
-            rendered_blocks.append(block)
+            quote_blocks.append(block)
             used_len += len(sep) + len(block)
         else:
             avail_part = max_body_len - used_len - len(sep) - len("<blockquote></blockquote>")
             if avail_part >= 30:
                 trimmed = _fit_escaped(part, avail_part)
-                rendered_blocks.append(f"<blockquote>{trimmed}</blockquote>")
+                quote_blocks.append(f"<blockquote>{trimmed}</blockquote>")
             break
 
+    if rendered_blocks and quote_blocks:
+        return "\n\n".join(rendered_blocks) + "\n\n" + "\n".join(quote_blocks)
+    if quote_blocks:
+        return "\n".join(quote_blocks)
     return "\n\n".join(rendered_blocks)
 
 
