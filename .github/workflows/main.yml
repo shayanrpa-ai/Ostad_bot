@@ -37,7 +37,7 @@ jobs:
           ENABLE_IMAGES: "true"
           DRY_RUN: "false"
           DB_PATH: data/news_bot.db
-        run: python bot.py --once
+        run: H=$(TZ=Asia/Tehran date +%-H); if [ "$H" -ge 2 ] && [ "$H" -lt 8 ]; then echo "Quiet hours"; exit 0; fi; python bot.py --once
       - if: always()
         uses: actions/cache/save@v4
         with:
