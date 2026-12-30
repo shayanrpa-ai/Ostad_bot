@@ -59,7 +59,7 @@ _TEXT_DIV_RE = re.compile(
     r'<div[^>]+class="[^"]*tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>',
     flags=re.IGNORECASE | re.DOTALL,
 )
-# v10: order-independent photo/thumbnail extraction for photo_wrap, video_thumb, grouped_wrap
+# v10.1: order-independent photo extraction for photo_wrap & grouped_wrap (no fake video_thumb covers)
 _MEDIA_TAG_RE = re.compile(
     r'<(?P<tag>a|i|div|span)[^>]+>',
     flags=re.IGNORECASE | re.DOTALL,
@@ -89,7 +89,7 @@ MIN_MEDIA_TEXT_LEN = 10
 
 
 def _extract_photo_url(block: str) -> str:
-    """Extract photo or video-thumbnail URL regardless of class/style attribute order."""
+    """Extract photo URL regardless of class/style attribute order."""
     if not block:
         return ""
     for match in _MEDIA_TAG_RE.finditer(block):
@@ -240,7 +240,7 @@ def parse_telegram_channel_html_with_stats(
             continue
         image_url = _extract_photo_url(block)
         video_url = _extract_video_url(block)
-                if "tgme_widget_message_video_thumb" in block and not video_url:
+        if "tgme_widget_message_video_thumb" in block and not video_url:
             prefiltered_count += 1
             continue
         has_media = bool(image_url or video_url)
