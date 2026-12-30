@@ -292,7 +292,7 @@ class GeminiTranslator:
             "6. هیچ تحلیل یا حدس شخصی جدید اضافه نکن و هیچ تکراری بین lead و highlight نباشد؛ مجموع آن‌ها کوتاه، خوانا و جذاب (۲۰۰ تا ۶۰۰ کاراکتر) باشد.\n\n"
         )
 
-             if persian:
+        if persian:
             mode = "persian_rewrite"
             prompt = (
                 "تو ادمین یک کانال فارسی هستی. متن فارسی زیر را ارزیابی کن. "
@@ -319,3 +319,222 @@ class GeminiTranslator:
     def _call_gemini_model(
         self, model_name: str, prompt: str
     ) -> tuple[dict[str, Any] | None, int | None, str]:
+        endpoint = GEMINI_API_URL.format(model=model_name)
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json",
+            },
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": self.api_key,
+        }
+
+        try:
+            resp = requests.post(
+                endpoint,
+                headers=headers,
+                json=payload,
+                timeout=self.timeout_sec,
+            )
+            status = resp.status_code
+            if status in {404, 429, 500, 502, 503, 504}:
+                return None, status, f"HTTP {status}: {resp.text[:180]}"
+            resp.raise_for_status()
+            body = resp.json()
+            candidates = body.get("candidates") or []
+            if not candidates:
+                return None, status, "Gemini API returned no candidates."
+            parts = candidates[0].get("content", {}).get("parts") or []
+            raw_text = "".join(str(p.get("text", "")) for p in parts).strip()
+            parsed = _extract_json_block(raw_text)
+            if not parsed:
+                return None, status, f"Invalid JSON from {model_name}: {raw_text[:180]}"
+            normalized, err = _parse_translation_payload(parsed)
+            if normalized is None:
+                return None, status, err
+            return normalized, status, ""
+        except Exception as exc:  # noqa: BLE001
+            return None, None, str(exc)
+
+    def _call_groq_model(
+        self, model_name: str, prompt: str
+    ) -> tuple[dict[str, Any] | None, int | None, str]:
+        payload = {
+            "model": model_name,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Respond with a single valid JSON object only. No markdown or commentary.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.1,
+            "response_format": {"type": "json_object"},
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.groq_api_key}",
+        }
+        try:
+            resp = requests.post(
+                GROQ_API_URL,
+                headers=headers,
+                json=payload,
+                timeout=self.groq_timeout_sec,
+            )
+            status = resp.status_code
+            if status in {404, 429, 500, 502, 503, 504}:
+                return None, status, f"HTTP {status}: {resp.text[:180]}"
+            resp.raise_for_status()
+            body = resp.json()
+            choices = body.get("choices") or []
+            if not choices:
+                return None, status, "Groq API returned no choices."
+            raw_text = str(choices[0].get("message", {}).get("content") or "")
+            parsed = _extract_json_block(raw_text)
+            if not parsed:
+                return None, status, f"Invalid JSON from Groq {model_name}: {raw_text[:180]}"
+            normalized, err = _parse_translation_payload(parsed)
+            if normalized is None:
+                return None, status, err
+            return normalized, status, ""
+        except Exception as exc:  # noqa: BLE001
+            return None, None, str(exc)
+
+    def _build_result(
+        self,
+        parsed: dict[str, Any],
+        model_used: str,
+        mode: str,
+        category: str,
+        source_name: str,
+        source_url: str,
+        image_url: str,
+        title: str,
+        video_url: str = "",
+    ) -> TranslatedNews | _SkippedNonNewsSentinel:
+        if not parsed.get("is_news", True):
+            logger.info(
+                "AI gatekeeper rejected non-news [%s] (model=%s): %s",
+                source_name,
+                model_used,
+                title[:80],
+            )
+            return SKIPPED_NON_NEWS
+
+        lead_text = strip_flags_and_emojis(str(parsed.get("lead") or ""))
+        highlight_text = strip_flags_and_emojis(str(parsed.get("highlight") or ""))
+        sections = [strip_flags_and_emojis(s) for s in (parsed.get("sections") or []) if strip_flags_and_emojis(s)]
+        style = sanitize_highlight_style(parsed.get("highlight_style"))
+        parts = [p for p in [lead_text, highlight_text, *sections] if p]
+        combined = " ".join(parts).strip()
+
+        return TranslatedNews(
+            prefix="",
+            lead=lead_text,
+            highlight=highlight_text,
+            highlight_style=style,
+            sections=sections,
+            body=combined,
+            headline="",
+            summary_sentences=parts,
+            hashtags=[],
+            category=category,
+            source_name=source_name,
+            source_url=source_url,
+            image_url=image_url,
+            video_url=video_url,
+            mode=mode,
+            search_query=str(parsed.get("search_query") or "").strip(),
+            model_used=model_used,
+        )
+
+    def translate(
+        self,
+        title: str,
+        summary: str,
+        source_name: str,
+        source_url: str,
+        language: str = "en",
+        category: str = "iran",
+        image_url: str = "",
+        video_url: str = "",
+    ) -> TranslatedNews | _SkippedNonNewsSentinel | None:
+        prompt, mode = self.build_prompt(
+            title=title,
+            summary=summary,
+            source_name=source_name,
+            language=language,
+            category=category,
+        )
+
+        # Primary: Gemini model chain
+        if self.api_key:
+            for model_name in self.model_chain:
+                for attempt in range(1, self.max_retries + 1):
+                    parsed, status, err = self._call_gemini_model(model_name, prompt)
+                    if parsed is not None:
+                        if model_name != self.model:
+                            logger.info("Gemini fallback succeeded using model '%s'.", model_name)
+                        return self._build_result(
+                            parsed=parsed,
+                            model_used=model_name,
+                            mode=mode,
+                            category=category,
+                            source_name=source_name,
+                            source_url=source_url,
+                            image_url=image_url,
+                            title=title,
+                            video_url=video_url,
+                        )
+                    if status == 404:
+                        logger.warning(
+                            "Gemini model '%s' returned 404; switching to next fallback model.",
+                            model_name,
+                        )
+                        break
+                    if status in {429, 503} and attempt >= self.max_retries:
+                        logger.warning(
+                            "Gemini model '%s' exhausted retries (%s); switching to next fallback.",
+                            model_name,
+                            err,
+                        )
+                        break
+                    if attempt < self.max_retries:
+                        time.sleep(min(2 ** attempt, 8))
+                    else:
+                        logger.warning(
+                            "Gemini model '%s' failed (%s); trying next fallback.",
+                            model_name,
+                            err,
+                        )
+        else:
+            logger.warning("GEMINI_API_KEY not set; trying Groq failover for Stage-2.")
+
+        # Failover: Groq model chain
+        if self.groq_api_key:
+            for g_model in self.groq_model_chain:
+                parsed, status, err = self._call_groq_model(g_model, prompt)
+                if parsed is not None:
+                    logger.info("Stage-2 failover to Groq succeeded (model=%s).", g_model)
+                    return self._build_result(
+                        parsed=parsed,
+                        model_used=f"groq:{g_model}",
+                        mode=mode,
+                        category=category,
+                        source_name=source_name,
+                        source_url=source_url,
+                        image_url=image_url,
+                        title=title,
+                        video_url=video_url,
+                    )
+                logger.warning("Groq Stage-2 model '%s' failed (%s); trying next.", g_model, err)
+
+        logger.error(
+            "All Stage-2 models (Gemini + Groq) failed for '%s'; skipping publish.",
+            title[:80],
+        )
+        return None
