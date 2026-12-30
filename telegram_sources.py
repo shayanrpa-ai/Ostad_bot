@@ -59,7 +59,7 @@ _TEXT_DIV_RE = re.compile(
     r'<div[^>]+class="[^"]*tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>',
     flags=re.IGNORECASE | re.DOTALL,
 )
-# v10.1: order-independent photo extraction for photo_wrap & grouped_wrap (no fake video_thumb covers)
+# v10: order-independent photo/thumbnail extraction for photo_wrap, video_thumb, grouped_wrap
 _MEDIA_TAG_RE = re.compile(
     r'<(?P<tag>a|i|div|span)[^>]+>',
     flags=re.IGNORECASE | re.DOTALL,
@@ -69,15 +69,26 @@ _BG_URL_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _MEDIA_CLASS_HINT_RE = re.compile(
-    r'tgme_widget_message_(?:photo_wrap|grouped_wrap)',
+    r'tgme_widget_message_(?:photo_wrap|video_thumb|grouped_wrap)',
+    flags=re.IGNORECASE,
+)
+_VIDEO_MARKUP_RE = re.compile(
+    r'tgme_widget_message_video_player|tgme_widget_message_video_thumb|'
+    r'tgme_widget_message_video_wrap|tgme_widget_message_video|'
+    r'video_duration|<video\b|media_not_supported|message_media_not_supported|'
+    r'tgme_widget_message_roundvideo',
     flags=re.IGNORECASE,
 )
 _VIDEO_SRC_RE = re.compile(
-    r'<video[^>]+(?:data-src|src)="([^"]+)"[^>]*>',
+    r'<video[^>]+(?:data-video|data-src|src)=[\'\"]([^\'\"]+)[\'\"][^>]*>',
     flags=re.IGNORECASE,
 )
 _SOURCE_TAG_RE = re.compile(
-    r'<source[^>]+(?:data-src|src)="([^"]+)"[^>]*>',
+    r'<source[^>]+(?:data-video|data-src|src)=[\'\"]([^\'\"]+)[\'\"][^>]*>',
+    flags=re.IGNORECASE,
+)
+_DATA_VIDEO_ATTR_RE = re.compile(
+    r'data-video=[\'\"](https?://[^\'\"]+)[\'\"]',
     flags=re.IGNORECASE,
 )
 _STICKER_BLOCK_RE = re.compile(
@@ -89,7 +100,7 @@ MIN_MEDIA_TEXT_LEN = 10
 
 
 def _extract_photo_url(block: str) -> str:
-    """Extract photo URL regardless of class/style attribute order."""
+    """Extract photo or video-thumbnail URL regardless of class/style attribute order."""
     if not block:
         return ""
     for match in _MEDIA_TAG_RE.finditer(block):
@@ -109,7 +120,7 @@ def _extract_video_url(block: str) -> str:
     """Extract a direct <video src/data-src> or <source src/data-src> URL, ignoring stickers."""
     if not block or _STICKER_BLOCK_RE.search(block):
         return ""
-    for pattern in (_VIDEO_SRC_RE, _SOURCE_TAG_RE):
+    for pattern in (_VIDEO_SRC_RE, _SOURCE_TAG_RE, _DATA_VIDEO_ATTR_RE):
         for match in pattern.finditer(block):
             candidate = html.unescape(match.group(1).strip())
             if not candidate.startswith(("https://", "http://")):
@@ -240,8 +251,13 @@ def parse_telegram_channel_html_with_stats(
             continue
         image_url = _extract_photo_url(block)
         video_url = _extract_video_url(block)
-        if "tgme_widget_message_video_thumb" in block and not video_url:
+        has_video_markup = bool(_VIDEO_MARKUP_RE.search(block))
+        if has_video_markup and not video_url:
             prefiltered_count += 1
+            logger.info(
+                "Skipping Telegram video post %s: video markup present but direct video_url missing.",
+                data_post,
+            )
             continue
         has_media = bool(image_url or video_url)
 
