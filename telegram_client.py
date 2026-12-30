@@ -246,9 +246,9 @@ class TelegramClient:
                 logger.warning(
                     "sendVideo failed for '%s'; falling back to %s.",
                     (item.lead or item.highlight or item.body)[:60],
-                    "sendPhoto" if use_photo else "sendMessage",
+                    "sendPhoto" if use_photo else "skip",
                 )
-                       if use_photo:
+            if use_photo:
                 if self.send_photo(item.image_url, caption):
                     return True
                 logger.warning(
