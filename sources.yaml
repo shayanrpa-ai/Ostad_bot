@@ -1,0 +1,369 @@
+# Unfold News Public v5 — Telegram-only ultra-fast sources
+# rss_feeds is intentionally empty; 13 active public Telegram channels via t.me/s/
+rss_feeds: []
+x_accounts:
+  official_world:
+  - username: StateDept
+    name: X - US Department of State
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: eu_eeas
+    name: X - EU External Action Service
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: iaeaorg
+    name: X - IAEA Official
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: UN
+    name: X - United Nations
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  official_iran:
+  - username: IRIMFA_EN
+    name: X - Iran MFA (EN)
+    category: x_tweet
+    filter_mode: all
+    enabled: false
+  - username: araghchi
+    name: X - Abbas Araghchi
+    category: x_tweet
+    filter_mode: all
+    enabled: false
+  geopolitics_analysts:
+  - username: FarnazFassihi
+    name: X - Farnaz Fassihi
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: BarakRavid
+    name: X - Barak Ravid
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: LaurenceNorman
+    name: X - Laurence Norman
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: ali_vaez
+    name: X - Ali Vaez
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: marklevinshow
+    name: X - Mark Levin
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: Kpler
+    name: X - Kpler
+    category: energy
+    filter_mode: iran_only
+    enabled: false
+  - username: TankerTrackers
+    name: X - TankerTrackers
+    category: energy
+    filter_mode: iran_only
+    enabled: false
+  - username: Vortexa
+    name: X - Vortexa
+    category: energy
+    filter_mode: iran_only
+    enabled: false
+  - username: ksadjadpour
+    name: X - Karim Sadjadpour
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: vali_nasr
+    name: X - Vali Nasr
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: JasonMBrodsky
+    name: X - Jason Brodsky
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: BTaleblu
+    name: X - Behnam Ben Taleblu
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  - username: ianbremmer
+    name: X - Ian Bremmer
+    category: x_tweet
+    filter_mode: iran_only
+    enabled: false
+  tech_analysts:
+  - username: OpenAI
+    name: X - OpenAI
+    category: x_tweet
+    filter_mode: tech_only
+    enabled: false
+  - username: GoogleDeepMind
+    name: X - Google DeepMind
+    category: x_tweet
+    filter_mode: tech_only
+    enabled: false
+  - username: AnthropicAI
+    name: X - Anthropic
+    category: x_tweet
+    filter_mode: tech_only
+    enabled: false
+  rss_bridges: []
+filters:
+  include_keywords_iran:
+  - Iran
+  - Iranian
+  - Iranians
+  - Tehran
+  - IRGC
+  - Revolutionary Guard
+  - Revolutionary Guards
+  - Strait of Hormuz
+  - Hormuz
+  - Persian Gulf
+  - Persian
+  - Khamenei
+  - Pezeshkian
+  - Araghchi
+  - JCPOA
+  - nuclear
+  - sanctions
+  - IAEA
+  - Natanz
+  - Fordow
+  - Bushehr
+  - Isfahan
+  - Tabriz
+  - Mashhad
+  - Shiraz
+  - Khuzestan
+  - Baluchistan
+  - rial
+  - toman
+  - Quds Force
+  - Basij
+  - ایران
+  - ایرانی
+  - تهران
+  - سپاه
+  - تنگه هرمز
+  - هرمز
+  - خلیج فارس
+  - هسته‌ای
+  - هسته ای
+  - تحریم
+  - تحریم‌ها
+  - آژانس بین‌المللی انرژی اتمی
+  - برجام
+  - نطنز
+  - فردو
+  - بوشهر
+  - اصفهان
+  - تبریز
+  - مشهد
+  - شیراز
+  - خوزستان
+  - ریال
+  - تومان
+  - پزشکیان
+  - عراقچی
+  - خامنه‌ای
+  - خامنه ای
+  - بسیج
+  - Kpler
+  - Vortexa
+  - TankerTrackers
+  - Kharg Island
+  - shadow fleet
+  - dark fleet
+  - oil export
+  - oil exports
+  - oil tanker
+  - crude
+  - Brent
+  - OPEC
+  - Mark Levin
+  - Karim Sadjadpour
+  - Vali Nasr
+  - Ali Vaez
+  - Jason Brodsky
+  - Behnam Ben Taleblu
+  - نفتکش
+  - نفت ایران
+  - جزیره خارک
+  - خارک
+  - کپلر
+  - ناوگان سایه
+  - صادرات نفت
+  - اوپک
+  - مارک لوین
+  include_keywords_economy:
+  - GDP
+  - inflation
+  - tariff
+  - tariffs
+  - Federal Reserve
+  - Fed
+  - interest rate
+  - interest rates
+  - IMF
+  - World Bank
+  - OECD
+  - BIS
+  - BRICS
+  - de-dollarization
+  - yuan
+  - ruble
+  - rial
+  - sanctions
+  - recession
+  - trade war
+  - global economy
+  - global growth
+  - China economy
+  - US economy
+  - Russia economy
+  - Iran economy
+  - central bank
+  - تورم
+  - رشد اقتصادی
+  - تعرفه
+  - فدرال رزرو
+  - بانک جهانی
+  - صندوق بین‌المللی پول
+  - اقتصاد چین
+  - اقتصاد آمریکا
+  - اقتصاد روسیه
+  - اقتصاد ایران
+  - بریکس
+  include_keywords_tech:
+  - AI
+  - artificial intelligence
+  - LLM
+  - OpenAI
+  - ChatGPT
+  - Gemini
+  - Claude
+  - Anthropic
+  - Google
+  - Apple
+  - Microsoft
+  - Meta
+  - Nvidia
+  - AMD
+  - Intel
+  - TSMC
+  - chip
+  - chips
+  - semiconductor
+  - GPU
+  - cybersecurity
+  - ransomware
+  - zero-day
+  - SpaceX
+  - Starlink
+  - startup
+  - quantum
+  - robotics
+  - autonomous
+  - هوش مصنوعی
+  - مدل زبانی
+  - تراشه
+  - نیمه‌هادی
+  - امنیت سایبری
+  - استارتاپ
+  - استارلینک
+  - کوانتوم
+  - رباتیک
+  exclude_keywords:
+  - sponsored content
+  - advertisement
+  - horoscope
+  - coupon
+  - red carpet
+  - kardashian
+  - celebrity gossip
+  - box office
+  - premier league
+  - champions league
+  - fantasy football
+  - best deals
+  - promo code
+  - آگهی
+  - رپورتاژ
+  - تبلیغات
+  - فال روزانه
+telegram_channels:
+- name: تل‌نیوز مگزین
+  username: TelNews_Magazine
+  category: iran
+  filter_mode: all
+  enabled: true
+- name: FieldReports (@FieldReports)
+  username: FieldReports
+  category: middle_east
+  filter_mode: all
+  enabled: true
+- name: Persian Trend (@persian_trend_official)
+  username: persian_trend_official
+  category: middle_east
+  filter_mode: all
+  enabled: true
+- name: Iran Jahan Dar Lahze (@iran_jahan_darlahze)
+  username: iran_jahan_darlahze
+  category: iran
+  filter_mode: all
+  enabled: true
+- name: FlightRadar247 (@FlightRadar247)
+  username: FlightRadar247
+  category: middle_east
+  filter_mode: all
+  enabled: true
+- name: OSINTdefender (@OSINTdefender)
+  username: OSINTdefender
+  category: middle_east
+  filter_mode: all
+  enabled: true
+- name: Clash Report (@ClashReport)
+  username: ClashReport
+  category: middle_east
+  filter_mode: all
+  enabled: true
+- name: Middle East Spectator (@Middle_East_Spectator)
+  username: Middle_East_Spectator
+  category: middle_east
+  filter_mode: all
+  enabled: true
+- name: DrTel (@drtel)
+  username: drtel
+  category: iran
+  filter_mode: all
+  enabled: true
+- name: Iran Efsha News (@iran_efsha_news)
+  username: iran_efsha_news
+  category: iran
+  filter_mode: all
+  enabled: true
+- name: Guard Newz (@Guard_newz)
+  username: Guard_newz
+  category: iran
+  filter_mode: all
+  enabled: true
+- name: Tahlil Zamane (@TahlilZamane)
+  username: TahlilZamane
+  category: iran
+  filter_mode: all
+  enabled: true
+- name: Nabe Saman (@nabe_saman)
+  username: nabe_saman
+  category: iran
+  filter_mode: all
+  enabled: true

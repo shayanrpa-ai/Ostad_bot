@@ -1,0 +1,10 @@
+services:
+  iran-news-bot:
+    build: .
+    container_name: iran-news-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./sources.yaml:/app/sources.yaml:ro
