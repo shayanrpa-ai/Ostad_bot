@@ -69,7 +69,7 @@ _BG_URL_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _MEDIA_CLASS_HINT_RE = re.compile(
-    r'tgme_widget_message_(?:photo_wrap|video_thumb|grouped_wrap)',
+    r'tgme_widget_message_(?:photo_wrap|grouped_wrap)',
     flags=re.IGNORECASE,
 )
 _VIDEO_SRC_RE = re.compile(
@@ -240,6 +240,9 @@ def parse_telegram_channel_html_with_stats(
             continue
         image_url = _extract_photo_url(block)
         video_url = _extract_video_url(block)
+                if "tgme_widget_message_video_thumb" in block and not video_url:
+            prefiltered_count += 1
+            continue
         has_media = bool(image_url or video_url)
 
         cleaned_text = clean_telegram_text(text_match.group(1))
