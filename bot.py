@@ -289,9 +289,19 @@ def _build_editorial_ranker_prompt(
         else:
             lines.append(f"{idx}. [{media_tag}] [{src} | {cat}] {title}")
 
+    last_three = (recent_published or [])[:3]
+    need_fun_slot = len(last_three) >= 3 and not any("[FUN]" in s for s in last_three)
+    fun_slot_banner = (
+        "*** MANDATORY 3:1 FUN/DRAMA SLOT (HIGHEST PRIORITY) ***\n"
+        "The last 3 published posts were ALL serious news! For this run, you MUST select a "
+        "fun, humorous, interesting, viral, or daily-drama post (حاشیه روز، جالب، وایرال یا طنز) "
+        "as #1 in \"selected\" if ANY suitable one exists in the candidate pool!\n\n"
+        if need_fun_slot else ""
+    )
     items_block = "\n".join(lines)
     return (
-        "You are a sharp, strictly neutral editor-in-chief of a Persian-language breaking news channel "
+        fun_slot_banner
+        + "You are a sharp, strictly neutral editor-in-chief of a Persian-language breaking news channel "
         "serving Iranian readers.\n"
         f"From the numbered fresh, newly arrived candidate stories below, select and rank the TOP {top_k} "
         "most important, newsworthy, distinct stories specifically for an Iranian audience.\n\n"
@@ -308,8 +318,9 @@ def _build_editorial_ranker_prompt(
         "- If 2+ candidates cover the exact same event/speech/quote, select ONLY the single best item.\n"
         "- Be strictly neutral and factual with zero ideological bias.\n\n"
         "Return ONLY valid JSON in this exact format:\n"
-        '{"selected": [3, 12, 1], "reasons": {"3": "short reason"}}\n'
-        f'- "selected" must contain {top_k} ordered 1-based integers (or as many distinct real news items as exist), no duplicates.\n\n'
+        '{"selected": [3, 12, 1], "types": {"3": "fun", "12": "news", "1": "news"}, "reasons": {"3": "short reason"}}\n'
+        f'- "selected" must contain {top_k} ordered 1-based integers (or as many distinct real news items as exist), no duplicates.\n'
+        '- "types" maps each selected 1-based index string to "fun" (for drama/viral/humorous/interesting posts) or "news" (for hard/serious news).\n\n'
         + (
             "ALREADY PUBLISHED IN LAST 12 HOURS (SKIP any candidate covering the SAME event, speech, quote, statement, or news story even in a different language or wording!):\n"
             + "\n".join(f"- {t}" for t in recent_published[:20])
@@ -324,9 +335,11 @@ def _finalize_ranked_selection(
     pool: list[dict[str, Any]],
     raw_indices: list[Any],
     top_k: int,
+    raw_types: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     ranked: list[dict[str, Any]] = []
     seen_indices: set[int] = set()
+    types_map = raw_types if isinstance(raw_types, dict) else {}
 
     for entry in raw_indices:
         try:
@@ -335,7 +348,10 @@ def _finalize_ranked_selection(
             continue
         if 1 <= idx <= len(pool) and idx not in seen_indices:
             seen_indices.add(idx)
-            ranked.append(pool[idx - 1])
+            item = pool[idx - 1]
+            kind_val = str(types_map.get(str(idx), "")).strip().lower()
+            item["_post_kind"] = "FUN" if kind_val == "fun" else "NEWS"
+            ranked.append(item)
             if len(ranked) >= top_k:
                 break
 
@@ -344,7 +360,9 @@ def _finalize_ranked_selection(
         for i in range(1, len(pool) + 1):
             if i not in seen_indices:
                 seen_indices.add(i)
-                ranked.append(pool[i - 1])
+                item = pool[i - 1]
+                item.setdefault("_post_kind", "NEWS")
+                ranked.append(item)
                 if len(ranked) >= top_k:
                     break
 
@@ -419,7 +437,7 @@ def ai_rank_candidates(
                 if not parsed or not isinstance(parsed.get("selected"), list):
                     logger.warning("Groq ranker '%s' invalid JSON: %s", model_name, raw_text[:180])
                     continue
-                ranked = _finalize_ranked_selection(pool, parsed["selected"], top_k)
+                ranked = _finalize_ranked_selection(pool, parsed["selected"], top_k, raw_types=parsed.get("types"))
                 if ranked:
                     logger.info(
                         "Stage-1 Ranker (Groq:%s) selected %d/%d fresh items",
@@ -472,7 +490,7 @@ def ai_rank_candidates(
                 if not parsed or not isinstance(parsed.get("selected"), list):
                     logger.warning("Gemini ranker '%s' invalid JSON: %s", model_name, raw_text[:180])
                     continue
-                ranked = _finalize_ranked_selection(pool, parsed["selected"], top_k)
+                ranked = _finalize_ranked_selection(pool, parsed["selected"], top_k, raw_types=parsed.get("types"))
                 if ranked:
                     logger.info(
                         "Stage-1 Ranker failover (Gemini:%s) selected %d/%d fresh items",
@@ -836,8 +854,11 @@ def run_cycle(
         sent = telegram.send_news(translated)
         if sent:
             pub_media_tag = "VIDEO" if video_url else ("PHOTO" if image_url else "TEXT")
-            storage.record_published_text(candidate_text_fa, media_tag=pub_media_tag)
-            recent_published.insert(0, f"[{pub_media_tag}] {candidate_text_fa[:235]}")
+            post_kind = str(item.get("_post_kind") or "NEWS").upper()
+            if post_kind not in {"FUN", "NEWS"}:
+                post_kind = "NEWS"
+            storage.record_published_text(f"[{post_kind}] {candidate_text_fa}", media_tag=pub_media_tag)
+            recent_published.insert(0, f"[{pub_media_tag}] [{post_kind}] {candidate_text_fa[:225]}")
             storage.mark_seen(
                 url=url,
                 guid=guid,
