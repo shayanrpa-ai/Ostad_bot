@@ -26,6 +26,12 @@ logger = logging.getLogger(__name__)
 TELEGRAM_MAX_MESSAGE_LEN = 4096
 TELEGRAM_MAX_CAPTION_LEN = 1024
 TELEGRAM_API_BASE = "https://api.telegram.org/bot{token}/{method}"
+MAX_PHOTO_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB Telegram Bot API photo limit
+MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB Telegram Bot API video limit
+MEDIA_DOWNLOAD_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+)
 
 RLM = "\u200f"
 LRM = "\u200e"
@@ -34,11 +40,8 @@ _GOOGLE_NEWS_SUFFIX_RE = re.compile(
     r"\s*\((?:Iran\s+)?via\s+Google\s+News\)\s*$",
     flags=re.IGNORECASE,
 )
-_FLAG_OR_EMOJI_RE = re.compile(
-    r"[\U0001F1E6-\U0001F1FF]{2}"
-    r"|(?:[\u2600-\u27BF]|[\U0001F300-\U0001FAFF]|[\u2300-\u23FF]|[\u2B50\u2B55\u2934\u2935])\uFE0F?"
-    r"|\u200d"
-)
+# v10: strip country flags only so natural 1-3 emojis on fun/humor posts survive
+_FLAG_OR_EMOJI_RE = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
 _UNVERIFIED_MARKERS = {
     "",
     "بدون تأیید مستقل",
@@ -303,6 +306,76 @@ class TelegramClient:
                     logger.error("Telegram %s failed: %s", method, exc)
         return False
 
+    def _download_media_bytes(self, media_url: str, max_bytes: int) -> tuple[bytes | None, str]:
+        """Download media bytes safely with streaming size cap for multipart upload fallback."""
+        try:
+            with requests.get(
+                media_url,
+                headers={"User-Agent": MEDIA_DOWNLOAD_UA},
+                stream=True,
+                timeout=max(15, self.timeout_sec),
+            ) as resp:
+                resp.raise_for_status()
+                content_type = (resp.headers.get("Content-Type") or "application/octet-stream").split(";", 1)[0].strip()
+                content_len = resp.headers.get("Content-Length")
+                if content_len:
+                    try:
+                        if int(content_len) > max_bytes:
+                            logger.warning("Media exceeds %d bytes cap (%s); skipping upload.", max_bytes, content_len)
+                            return None, content_type
+                    except ValueError:
+                        pass
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_bytes:
+                        logger.warning("Media stream exceeded %d bytes cap; aborting upload.", max_bytes)
+                        return None, content_type
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+                return (data if data else None), content_type
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Media download failed for %s: %s", media_url[:80], exc)
+            return None, "application/octet-stream"
+
+    def _upload_multipart(
+        self,
+        method: str,
+        field_name: str,
+        filename: str,
+        media_bytes: bytes,
+        content_type: str,
+        caption_html: str,
+        extra_data: dict | None = None,
+    ) -> bool:
+        url = TELEGRAM_API_BASE.format(token=self.bot_token, method=method)
+        data = {
+            "chat_id": self.target_chat_id,
+            "caption": caption_html,
+            "parse_mode": "HTML",
+        }
+        if extra_data:
+            data.update(extra_data)
+        try:
+            resp = requests.post(
+                url,
+                data=data,
+                files={field_name: (filename, media_bytes, content_type)},
+                timeout=max(30, self.timeout_sec),
+            )
+            resp.raise_for_status()
+            body = resp.json()
+            if not body.get("ok"):
+                logger.warning("Telegram multipart %s error: %s", method, body)
+                return False
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Telegram multipart %s upload failed: %s", method, exc)
+            return False
+
     def send_photo(self, photo_url: str, caption_html: str) -> bool:
         if len(caption_html) > TELEGRAM_MAX_CAPTION_LEN:
             raise ValueError(
@@ -321,7 +394,7 @@ class TelegramClient:
             logger.error("TELEGRAM_BOT_TOKEN or target chat ID missing.")
             return False
 
-        return self._post_with_retry(
+        if self._post_with_retry(
             "sendPhoto",
             {
                 "chat_id": self.target_chat_id,
@@ -329,7 +402,14 @@ class TelegramClient:
                 "caption": caption_html,
                 "parse_mode": "HTML",
             },
-        )
+        ):
+            return True
+
+        logger.info("Retrying sendPhoto via binary multipart upload...")
+        data, ctype = self._download_media_bytes(photo_url, MAX_PHOTO_UPLOAD_BYTES)
+        if not data:
+            return False
+        return self._upload_multipart("sendPhoto", "photo", "photo.jpg", data, ctype, caption_html)
 
     def send_video(self, video_url: str, caption_html: str) -> bool:
         if len(caption_html) > TELEGRAM_MAX_CAPTION_LEN:
@@ -349,7 +429,7 @@ class TelegramClient:
             logger.error("TELEGRAM_BOT_TOKEN or target chat ID missing.")
             return False
 
-        return self._post_with_retry(
+        if self._post_with_retry(
             "sendVideo",
             {
                 "chat_id": self.target_chat_id,
@@ -358,6 +438,21 @@ class TelegramClient:
                 "parse_mode": "HTML",
                 "supports_streaming": True,
             },
+        ):
+            return True
+
+        logger.info("Retrying sendVideo via binary multipart upload...")
+        data, ctype = self._download_media_bytes(video_url, MAX_VIDEO_UPLOAD_BYTES)
+        if not data:
+            return False
+        return self._upload_multipart(
+            "sendVideo",
+            "video",
+            "video.mp4",
+            data,
+            ctype,
+            caption_html,
+            extra_data={"supports_streaming": "true"},
         )
 
     def send_html(self, message_html: str) -> bool:
