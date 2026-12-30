@@ -1,5 +1,5 @@
-# Unfold News Public v5 — Telegram-only ultra-fast sources
-# rss_feeds is intentionally empty; 13 active public Telegram channels via t.me/s/
+# Unfold News Public v6 — Telegram-only ultra-fast sources
+# rss_feeds is intentionally empty; 14 active public Telegram channels via t.me/s/
 rss_feeds: []
 x_accounts:
   official_world:
@@ -364,6 +364,11 @@ telegram_channels:
   enabled: true
 - name: Nabe Saman (@nabe_saman)
   username: nabe_saman
+  category: iran
+  filter_mode: all
+  enabled: true
+- name: Zed Media (@MediaZed)
+  username: MediaZed
   category: iran
   filter_mode: all
   enabled: true
