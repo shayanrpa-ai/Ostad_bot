@@ -248,13 +248,14 @@ class TelegramClient:
                     (item.lead or item.highlight or item.body)[:60],
                     "sendPhoto" if use_photo else "sendMessage",
                 )
-            if use_photo:
+                       if use_photo:
                 if self.send_photo(item.image_url, caption):
                     return True
                 logger.warning(
-                    "sendPhoto failed for '%s'; falling back to sendMessage.",
+                    "sendPhoto failed for '%s'; skipping text-only post.",
                     (item.lead or item.highlight or item.body)[:60],
                 )
+            return False
 
         message_html = format_telegram_html(
             item,
