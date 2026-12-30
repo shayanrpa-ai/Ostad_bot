@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Main entrypoint for Unfold News Public v5 (2-Agent Free AI: Groq + Gemini)."""
+"""Main entrypoint for Unfold News Public v7 (2-Agent Free AI: Groq + Gemini)."""
 
 from __future__ import annotations
 
@@ -668,23 +668,9 @@ def run_cycle(
             stats["skipped_translation"] += 1
             continue
 
-        is_telegram_item = str(guid).startswith("tg:") or str(url).startswith("https://t.me/")
-        if is_telegram_item:
-            found = find_source(
-                search_query=translated.search_query,
-                fallback_text=f"{translated.body} {title}",
-                timeout_sec=min(8, config.http_timeout_sec),
-                user_agent=config.user_agent,
-            )
-            if found:
-                found_name, found_url = found
-                logger.info("Source found for Telegram post: %s", found_name)
-                translated.source_name = found_name
-                translated.source_url = found_url
-            else:
-                logger.info("No independent source found for Telegram post: %s", title[:60])
-                translated.source_name = "بدون تأیید مستقل"
-                translated.source_url = ""
+        # v6: Zero source names displayed under any post (skip source_finder lookup)
+        translated.source_name = ""
+        translated.source_url = ""
 
         sent = telegram.send_news(translated)
         if sent:
@@ -756,7 +742,7 @@ def build_pipeline(config: Config) -> tuple[MultiCategoryFilter, GeminiTranslato
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Unfold News Public v5 — 2-Agent (Groq + Gemini) Persian Telegram News Bot"
+        description="Unfold News Public v7 — 2-Agent (Groq + Gemini) Persian Telegram News Bot"
     )
     parser.add_argument(
         "--once",
@@ -774,7 +760,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(config.log_level)
 
     logger.info(
-        "Starting Unfold News v5 | groq=%s (set=%s) | gemini=%s (set=%s) | sig=%s | dry_run=%s | max_posts=%d (per_source=%d)",
+        "Starting Unfold News v7 | groq=%s (set=%s) | gemini=%s (set=%s) | sig=%s | dry_run=%s | max_posts=%d (per_source=%d)",
         config.groq_model,
         bool(config.groq_api_key),
         config.gemini_model,
