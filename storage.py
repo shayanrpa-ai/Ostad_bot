@@ -304,5 +304,12 @@ class NewsStorage:
     def count_items(self) -> int:
         row = self.conn.execute("SELECT COUNT(*) AS cnt FROM seen_items").fetchone()
         return int(row["cnt"]) if row else 0
+    def close(self) -> None:
+        self.conn.close()
 
-    def close(self) ->
+    def __enter__(self) -> "NewsStorage":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
