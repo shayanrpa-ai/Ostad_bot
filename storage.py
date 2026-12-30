@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -145,7 +145,17 @@ class NewsStorage:
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_seen_url ON seen_items(canonical_url)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_seen_guid ON seen_items(guid)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_seen_created ON seen_items(created_at)")
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS recent_published_posts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                text TEXT NOT NULL,
+                published_at TEXT NOT NULL
+            )
+            """
+        )
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_seen_images_id ON seen_images(id)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_recent_pub_at ON recent_published_posts(published_at)")
         self.conn.commit()
 
     def _make_fingerprint(self, canonical_url: str, guid: str, title_norm: str) -> str:
@@ -248,15 +258,51 @@ class NewsStorage:
         )
         self.conn.commit()
 
+    def record_published_text(self, text: str, media_tag: str = "TEXT", max_keep: int = 25) -> None:
+        """Store a compact snippet + media tag of a published Persian post for dedup & variety."""
+        cleaned = re.sub(r"<[^>]+>", " ", str(text or ""))
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()[:235]
+        if not cleaned:
+            return
+        tag = (media_tag or "TEXT").strip().upper()
+        if tag not in {"TEXT", "PHOTO", "VIDEO"}:
+            tag = "TEXT"
+        if not cleaned.startswith(f"[{tag}]"):
+            cleaned = f"[{tag}] {cleaned}"
+        cleaned = cleaned[:250]
+        now = datetime.now(timezone.utc).isoformat()
+        self.conn.execute(
+            "INSERT INTO recent_published_posts (text, published_at) VALUES (?, ?)",
+            (cleaned, now),
+        )
+        # Keep only the latest max_keep rows so the table stays tiny
+        self.conn.execute(
+            """
+            DELETE FROM recent_published_posts
+            WHERE id NOT IN (
+                SELECT id FROM recent_published_posts ORDER BY id DESC LIMIT ?
+            )
+            """,
+            (max(1, max_keep),),
+        )
+        self.conn.commit()
+
+    def get_recent_published_texts(self, hours: int = 12, limit: int = 20) -> list[str]:
+        """Return recently published Persian post snippets within the last `hours` (newest first)."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=max(1, hours))).isoformat()
+        rows = self.conn.execute(
+            """
+            SELECT text FROM recent_published_posts
+            WHERE published_at >= ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (cutoff, max(1, limit)),
+        ).fetchall()
+        return [str(r["text"]) for r in rows if r["text"]]
+
     def count_items(self) -> int:
         row = self.conn.execute("SELECT COUNT(*) AS cnt FROM seen_items").fetchone()
         return int(row["cnt"]) if row else 0
 
-    def close(self) -> None:
-        self.conn.close()
-
-    def __enter__(self) -> "NewsStorage":
-        return self
-
-    def __exit__(self, exc_type, exc, tb) -> None:
-        self.close()
+    def close(self) ->
