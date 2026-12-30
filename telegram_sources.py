@@ -59,16 +59,25 @@ _TEXT_DIV_RE = re.compile(
     r'<div[^>]+class="[^"]*tgme_widget_message_text[^"]*"[^>]*>(.*?)</div>',
     flags=re.IGNORECASE | re.DOTALL,
 )
-_PHOTO_BG_RE = re.compile(
-    r'class="[^"]*tgme_widget_message_photo_wrap[^"]*"[^>]*style="[^"]*background-image:\s*url\([\'"]?([^\'")]+)[\'"]?\)',
+# v10: order-independent photo/thumbnail extraction for photo_wrap, video_thumb, grouped_wrap
+_MEDIA_TAG_RE = re.compile(
+    r'<(?P<tag>a|i|div|span)[^>]+>',
     flags=re.IGNORECASE | re.DOTALL,
 )
-_VIDEO_TAG_RE = re.compile(
-    r'<video[^>]+src="([^"]+)"[^>]*>',
+_BG_URL_RE = re.compile(
+    r"background-image\s*:\s*url\(['\"]?([^'\")]+)['\"]?\)",
+    flags=re.IGNORECASE,
+)
+_MEDIA_CLASS_HINT_RE = re.compile(
+    r'tgme_widget_message_(?:photo_wrap|video_thumb|grouped_wrap)',
+    flags=re.IGNORECASE,
+)
+_VIDEO_SRC_RE = re.compile(
+    r'<video[^>]+(?:data-src|src)="([^"]+)"[^>]*>',
     flags=re.IGNORECASE,
 )
 _SOURCE_TAG_RE = re.compile(
-    r'<source[^>]+src="([^"]+)"[^>]*>',
+    r'<source[^>]+(?:data-src|src)="([^"]+)"[^>]*>',
     flags=re.IGNORECASE,
 )
 _STICKER_BLOCK_RE = re.compile(
@@ -76,13 +85,31 @@ _STICKER_BLOCK_RE = re.compile(
     flags=re.IGNORECASE,
 )
 _SKIP_VIDEO_SUBSTRINGS = (".tgs", "sticker", "/emoji/", "animated_emoji")
+MIN_MEDIA_TEXT_LEN = 10
+
+
+def _extract_photo_url(block: str) -> str:
+    """Extract photo or video-thumbnail URL regardless of class/style attribute order."""
+    if not block:
+        return ""
+    for match in _MEDIA_TAG_RE.finditer(block):
+        tag_html = match.group(0)
+        if not _MEDIA_CLASS_HINT_RE.search(tag_html):
+            continue
+        bg_match = _BG_URL_RE.search(tag_html)
+        if not bg_match:
+            continue
+        candidate = html.unescape(bg_match.group(1).strip())
+        if candidate.startswith(("https://", "http://")):
+            return candidate
+    return ""
 
 
 def _extract_video_url(block: str) -> str:
-    """Extract a direct <video src> or <source src> URL, ignoring stickers/emoji animations."""
+    """Extract a direct <video src/data-src> or <source src/data-src> URL, ignoring stickers."""
     if not block or _STICKER_BLOCK_RE.search(block):
         return ""
-    for pattern in (_VIDEO_TAG_RE, _SOURCE_TAG_RE):
+    for pattern in (_VIDEO_SRC_RE, _SOURCE_TAG_RE):
         for match in pattern.finditer(block):
             candidate = html.unescape(match.group(1).strip())
             if not candidate.startswith(("https://", "http://")):
@@ -132,18 +159,24 @@ def clean_telegram_text(raw_html_text: str) -> str:
     return _MULTI_NEWLINE_RE.sub("\n\n", result).strip()
 
 
-def prefilter_reason(text: str, extra_blocklist: tuple[str, ...] = ()) -> str:
+def prefilter_reason(
+    text: str,
+    extra_blocklist: tuple[str, ...] = (),
+    has_media: bool = False,
+) -> str:
     """Return a non-empty skip reason if text is obvious junk/promo/meme/troll, else ''."""
     if not text:
         return "empty"
 
     stripped = text.strip()
-    if len(stripped) < MIN_CLEAN_TEXT_LEN:
+    min_len = MIN_MEDIA_TEXT_LEN if has_media else MIN_CLEAN_TEXT_LEN
+    if len(stripped) < min_len:
         return f"too_short({len(stripped)})"
 
     # Reject pure emoji/hashtag/link posts with minimal actual words
     without_links_tags = _HASHTAG_RE.sub("", _URL_RE.sub("", stripped)).strip()
-    if len(_WORD_CHAR_RE.findall(without_links_tags)) < 15:
+    min_word_chars = 6 if has_media else 15
+    if len(_WORD_CHAR_RE.findall(without_links_tags)) < min_word_chars:
         return "no_substantive_text"
 
     lowered = stripped.lower().replace("\u200c", " ")
@@ -205,8 +238,16 @@ def parse_telegram_channel_html_with_stats(
         if not text_match:
             prefiltered_count += 1
             continue
+        image_url = _extract_photo_url(block)
+        video_url = _extract_video_url(block)
+        has_media = bool(image_url or video_url)
+
         cleaned_text = clean_telegram_text(text_match.group(1))
-        reason = prefilter_reason(cleaned_text, extra_blocklist=extra_blocklist)
+        reason = prefilter_reason(
+            cleaned_text,
+            extra_blocklist=extra_blocklist,
+            has_media=has_media,
+        )
         if reason:
             prefiltered_count += 1
             logger.info(
@@ -216,10 +257,6 @@ def parse_telegram_channel_html_with_stats(
                 cleaned_text.replace("\n", " ")[:60],
             )
             continue
-
-        photo_match = _PHOTO_BG_RE.search(block)
-        image_url = html.unescape(photo_match.group(1).strip()) if photo_match else ""
-        video_url = _extract_video_url(block)
 
         time_match = _TIME_RE.search(block)
         published = time_match.group(1).strip() if time_match else ""
