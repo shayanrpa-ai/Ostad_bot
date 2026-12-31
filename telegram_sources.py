@@ -99,10 +99,12 @@ _SKIP_VIDEO_SUBSTRINGS = (".tgs", "sticker", "/emoji/", "animated_emoji")
 MIN_MEDIA_TEXT_LEN = 10
 
 
-def _extract_photo_url(block: str) -> str:
-    """Extract photo or video-thumbnail URL regardless of class/style attribute order."""
+def _extract_photo_urls(block: str) -> list[str]:
+    """Extract ALL unique photo/thumbnail URLs in order (for albums / media groups)."""
     if not block:
-        return ""
+        return []
+    urls: list[str] = []
+    seen: set[str] = set()
     for match in _MEDIA_TAG_RE.finditer(block):
         tag_html = match.group(0)
         if not _MEDIA_CLASS_HINT_RE.search(tag_html):
@@ -111,9 +113,16 @@ def _extract_photo_url(block: str) -> str:
         if not bg_match:
             continue
         candidate = html.unescape(bg_match.group(1).strip())
-        if candidate.startswith(("https://", "http://")):
-            return candidate
-    return ""
+        if candidate.startswith(("https://", "http://")) and candidate not in seen:
+            seen.add(candidate)
+            urls.append(candidate)
+    return urls
+
+
+def _extract_photo_url(block: str) -> str:
+    """Extract the first photo or video-thumbnail URL for backwards compatibility."""
+    urls = _extract_photo_urls(block)
+    return urls[0] if urls else ""
 
 
 def _extract_video_url(block: str) -> str:
@@ -143,6 +152,19 @@ _HASHTAG_RE = re.compile(r"#\S+")
 _WORD_CHAR_RE = re.compile(r"[A-Za-z0-9\u0600-\u06FF]")
 _MULTI_SPACE_RE = re.compile(r"[ \t]+")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
+# v10.2: strip third-party downloader promo signatures (e.g. "⭐ دانلودر فراسیوو")
+_PROMO_SIGNATURE_RE = re.compile(
+    r"(?:\s*[|•·\-–—:]+\s*)?"
+    r"(?:[\u2B50\u2605\u2606\U0001F31F\u2728\U0001F4AB\U0001F320]\ufe0f?\s*)*"
+    r"(?:"
+    r"دانلودر[\s\u200c\-_]*فرا[\s\u200c\-_]*سیو{1,2}"
+    r"|فرا[\s\u200c\-_]*سیو{1,2}[\s\u200c\-_]*دانلودر"
+    r"|فرا[\s\u200c\-_]*سیو{1,2}"
+    r"|fara[\s\-_]*sivo(?:[\s\-_]*downloader)?"
+    r")"
+    r"(?:\s*[\u2B50\u2605\u2606\U0001F31F\u2728\U0001F4AB\U0001F320]\ufe0f?)*",
+    flags=re.IGNORECASE,
+)
 
 
 def clean_telegram_text(raw_html_text: str) -> str:
@@ -153,6 +175,7 @@ def clean_telegram_text(raw_html_text: str) -> str:
     text = html.unescape(text)
     text = _TME_LINK_RE.sub("", text)
     text = _AT_MENTION_RE.sub("", text)
+    text = _PROMO_SIGNATURE_RE.sub("", text)
 
     cleaned_lines: list[str] = []
     for line in text.splitlines():
@@ -249,7 +272,8 @@ def parse_telegram_channel_html_with_stats(
         if not text_match:
             prefiltered_count += 1
             continue
-        image_url = _extract_photo_url(block)
+        image_urls = _extract_photo_urls(block)
+        image_url = image_urls[0] if image_urls else ""
         video_url = _extract_video_url(block)
         has_video_markup = bool(_VIDEO_MARKUP_RE.search(block))
         if has_video_markup and not video_url:
@@ -293,6 +317,7 @@ def parse_telegram_channel_html_with_stats(
                 "category": category,
                 "filter_mode": filter_mode,
                 "image_url": image_url,
+                "image_urls": image_urls,
                 "video_url": video_url,
             }
         )
