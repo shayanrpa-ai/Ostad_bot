@@ -40,8 +40,8 @@ _GOOGLE_NEWS_SUFFIX_RE = re.compile(
     r"\s*\((?:Iran\s+)?via\s+Google\s+News\)\s*$",
     flags=re.IGNORECASE,
 )
-# v10: strip country flags only so natural 1-3 emojis on fun/humor posts survive
-_FLAG_OR_EMOJI_RE = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
+# v10.1: strip country flags and globe emojis while keeping natural fun emojis
+_FLAG_OR_EMOJI_RE = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}|[\U0001F30D-\U0001F310]")
 _UNVERIFIED_MARKERS = {
     "",
     "بدون تأیید مستقل",
@@ -163,7 +163,7 @@ def _render_body_html(
         avail = max(10, max_body_len - len(preview_prefix))
         return f"{preview_prefix}{_fit_escaped(raw_plain, avail)}"
 
-    # Long / multi-part post: bold lead + tightly stacked <blockquote> per section
+    # Long / multi-part post: bold lead + stacked <blockquote> per section
     lead_esc = safe_escape(lead_raw)
     lead_block = f"{preview_prefix}<b>{lead_esc}</b>" if lead_esc else preview_prefix.rstrip("\n")
     if len(lead_block) > max_body_len:
@@ -171,27 +171,26 @@ def _render_body_html(
         return f"{preview_prefix}<b>{_fit_escaped(lead_raw, avail_lead)}</b>"
 
     rendered_blocks = [lead_block] if lead_block else []
-    quote_blocks: list[str] = []
     used_len = len(lead_block)
     for part in extra_parts:
-        sep = "\n\n" if (rendered_blocks and not quote_blocks) else ("\n" if quote_blocks else "")
+        sep = "\n\n" if len(rendered_blocks) == 1 else ("\n" if rendered_blocks else "")
         part_esc = safe_escape(part)
         block = f"<blockquote>{part_esc}</blockquote>"
         if used_len + len(sep) + len(block) <= max_body_len:
-            quote_blocks.append(block)
+            rendered_blocks.append(block)
             used_len += len(sep) + len(block)
         else:
             avail_part = max_body_len - used_len - len(sep) - len("<blockquote></blockquote>")
             if avail_part >= 30:
                 trimmed = _fit_escaped(part, avail_part)
-                quote_blocks.append(f"<blockquote>{trimmed}</blockquote>")
+                rendered_blocks.append(f"<blockquote>{trimmed}</blockquote>")
             break
 
-    if rendered_blocks and quote_blocks:
-        return "\n\n".join(rendered_blocks) + "\n\n" + "\n".join(quote_blocks)
-    if quote_blocks:
-        return "\n".join(quote_blocks)
-    return "\n\n".join(rendered_blocks)
+    if len(rendered_blocks) <= 1:
+        return "".join(rendered_blocks)
+    if len(rendered_blocks) == 2:
+        return "\n\n".join(rendered_blocks)
+    return rendered_blocks[0] + "\n\n" + "\n".join(rendered_blocks[1:])
 
 
 def format_telegram_html(
@@ -249,15 +248,14 @@ class TelegramClient:
                 if self.send_video(video_url, caption):
                     return True
                 logger.warning(
-                    "sendVideo failed for '%s'; falling back to %s.",
+                    "sendVideo failed for '%s'; skipping text fallback.",
                     (item.lead or item.highlight or item.body)[:60],
-                    "sendPhoto" if use_photo else "skip",
                 )
             if use_photo:
                 if self.send_photo(item.image_url, caption):
                     return True
                 logger.warning(
-                    "sendPhoto failed for '%s'; skipping text-only post.",
+                    "sendPhoto failed for '%s'; skipping text fallback.",
                     (item.lead or item.highlight or item.body)[:60],
                 )
             return False
