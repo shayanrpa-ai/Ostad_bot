@@ -31,8 +31,8 @@ DEFAULT_GROQ_FALLBACK_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-120b"
 _PERSIAN_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
 _LATIN_CHAR_RE = re.compile(r"[A-Za-z]")
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", flags=re.IGNORECASE | re.DOTALL)
-# v10: strip country flags only so 1-3 natural emojis on fun/humor/drama posts survive
-_FLAG_OR_EMOJI_RE = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
+# v10.1: strip country flags and globe emojis while keeping natural fun emojis
+_FLAG_OR_EMOJI_RE = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}|[\U0001F30D-\U0001F310]")
 VALID_HIGHLIGHT_STYLES = ("quote", "bold")
 
 
@@ -295,14 +295,13 @@ class GeminiTranslator:
         if persian:
             mode = "persian_rewrite"
             prompt = (
-                "تو ادمین یک کانال فارسی هستی. متن فارسی زیر را ارزیابی کن. قانون سخت و قطعی: متن را بازنویسی نکن و هیچ واقعیت، زمینه، علت، تحلیل اقتصادی/اجتماعی یا جمله پرکننده‌ای که در متن اصلی نیست اضافه نکن! دقیقاً همان طول، لحن، طنز، شوخی، انرژی، خودمونی بودن و ایموجی‌های اصلی پست را حفظ کن. فقط آیدی کانال، لینک، هشتگ، پرچم کشور، تبلیغات/رفرال و فحش/شعار جناحی را پاک کن و برچسب‌هایی مثل «رژیم صهیونیستی» را به «اسرائیل» تبدیل کن.\n\n"
+                "تو ادمین یک کانال فارسی هستی. متن فارسی زیر را ارزیابی کن. قانون سخت و قطعی: متن را بازنویسی یا کتابی نکن! هرگز فعل‌های محاوره‌ای را رسمی نکن (مثلاً «میشه» را «می‌شود»، «نمیشه» را «نمی‌شود»، «داره» را «دارد»، «میگه» را «می‌گوید» یا «یه» را «یک» نکن) و عبارات کتابی مثل «برگزار می‌شود»، «می‌باشد»، «مراسم ... خود» یا «بسیار جالب و خنده‌دار است» ننویس! هیچ واقعیت یا جمله پرکننده‌ای اضافه نکن؛ دقیقاً همان متن، طول، لحن طنز، محاوره‌ای و ایموجی‌های اصلی پست را حفظ کن. فقط آیدی کانال، لینک، هشتگ، پرچم کشور، ایموجی کره زمین (🌍🌎🌏🌐)، تبلیغات/رفرال و فحش/شعار جناحی را پاک کن و برچسب‌هایی مثل «رژیم صهیونیستی» را به «اسرائیل» تبدیل کن.\n\n"
                 + gatekeeper_and_format
                 + f"منبع: {source_name}\n"
                 + f"تیتر اولیه: {title}\n"
                 + f"متن اولیه: {clean_summary}\n"
             )
             return prompt, mode
-
         mode = "translate"
         prompt = (
             "تو ادمین یک کانال فارسی هستی. متن زیر را ارزیابی کن و فقط در صورت واقعی یا جذاب بودن، آن را با فارسی طبیعی، روان و متناسب با لحن اصلی (اگه طنز یا هیجانی هست همون انرژی را حفظ کن) ترجمه کن.\n\n"
@@ -542,12 +541,31 @@ class GeminiTranslator:
         )
         return None
 
+_COLLOQUIAL_PERSIAN_RE = re.compile(
+    r"(?:^|[\s\u200c])(?:"
+    r"میشه|نمیشه|میشود\s*که|میگه|میگن|داره|دارن|باشه|نباشه|نیستش|"
+    r"یه|اینا|اونا|همینا|خنده|خنده‌دار|باورتون|اصلا|اصلاً|ببین|طرف|"
+    r"دیگه|مگه|چقدر|آخه|واقعا|واقعاً|همه‌چی|همه\s+چی|بیچاره|پوکیدم|جر"
+    r")(?:$|[\s\u200c،.!؟])"
+    r"|[😂🤣😅😁😜🤭🙄💀]",
+)
+_BOOKISH_PERSIAN_RE = re.compile(
+    r"برگزار\s+می[\s\u200c]*شود|می[\s\u200c]*باشد|می[\s\u200c]*شود|"
+    r"بسیار\s+جالب|بسیار\s+خنده[\s\u200c]*دار|مراسم\s+عروسی\s+خود|"
+    r"به\s+صورت\s+غیرحضوری|ابراز\s+ناامیدی|سخن\s+می[\s\u200c]*گویند",
+)
+
+
+def _is_colloquial_or_casual_persian(text: str) -> bool:
+    return bool(text and _COLLOQUIAL_PERSIAN_RE.search(text))
+
+
 def apply_persian_hallucination_guard(
     result: TranslatedNews,
     source_summary: str,
     source_title: str = "",
 ) -> TranslatedNews:
-    """If Gemini over-expands a short Persian post/meme, fall back to cleaned original text."""
+    """Keep cleaned original Persian verbatim when AI hallucinates or formalizes casual/funny text."""
     if result.mode != "persian_rewrite":
         return result
     raw_orig = strip_html(source_summary or source_title or "")
@@ -564,14 +582,16 @@ def apply_persian_hallucination_guard(
     too_long_short = orig_len < 150 and ai_len > max(int(orig_len * 1.6), orig_len + 45)
     too_long_general = ai_len > int(orig_len * 1.8) + 60
     added_multi_sent = orig_len < 150 and orig_sents <= 2 and ai_sents >= 3 and ai_len > int(orig_len * 1.35)
+    orig_is_casual = _is_colloquial_or_casual_persian(cleaned_orig)
+    ai_is_bookish = bool(_BOOKISH_PERSIAN_RE.search(ai_body)) and not bool(_BOOKISH_PERSIAN_RE.search(cleaned_orig))
 
-    if too_long_short or too_long_general or added_multi_sent:
+    if too_long_short or too_long_general or added_multi_sent or orig_is_casual or ai_is_bookish:
         logger.warning(
-            "Persian hallucination guard triggered (orig=%d chars/%d sents -> ai=%d chars/%d sents); keeping cleaned original.",
+            "Persian verbatim/tone guard triggered (casual=%s bookish=%s orig=%d->ai=%d chars); keeping cleaned original.",
+            orig_is_casual,
+            ai_is_bookish,
             orig_len,
-            orig_sents,
             ai_len,
-            ai_sents,
         )
         result.lead = cleaned_orig
         result.highlight = ""
